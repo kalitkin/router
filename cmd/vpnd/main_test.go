@@ -124,6 +124,83 @@ func TestDetectMACFrom(t *testing.T) {
 	}
 }
 
+func TestDetectDirFrom(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(keeneticRelease, keeneticNDM string)
+		want  string
+	}{
+		{
+			name:  "neither marker present -> OpenWrt default",
+			setup: func(string, string) {},
+			want:  defaultDir,
+		},
+		{
+			name: "keenetic release file present -> keenetic dir",
+			setup: func(keeneticRelease, _ string) {
+				if err := os.WriteFile(keeneticRelease, []byte("5.0.12\n"), 0644); err != nil {
+					t.Fatalf("write keenetic release fixture: %v", err)
+				}
+			},
+			want: keeneticDir,
+		},
+		{
+			name: "NDM directory present -> keenetic dir",
+			setup: func(_, ndmDir string) {
+				if err := os.MkdirAll(ndmDir, 0755); err != nil {
+					t.Fatalf("mkdir ndm fixture: %v", err)
+				}
+			},
+			want: keeneticDir,
+		},
+		{
+			name: "NDM path is a file, not a directory -> OpenWrt default",
+			setup: func(_, ndmDir string) {
+				if err := os.WriteFile(ndmDir, []byte("not a dir"), 0644); err != nil {
+					t.Fatalf("write ndm file fixture: %v", err)
+				}
+			},
+			want: defaultDir,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			keeneticRelease := filepath.Join(dir, "keenetic_release")
+			ndmDir := filepath.Join(dir, "ndm")
+			tt.setup(keeneticRelease, ndmDir)
+
+			got := detectDirFrom(keeneticRelease, ndmDir)
+			if got != tt.want {
+				t.Errorf("detectDirFrom() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveBaseURL(t *testing.T) {
+	tests := []struct {
+		name            string
+		flagVal, envVal string
+		want            string
+	}{
+		{name: "flag wins over env and default", flagVal: "https://flag.example", envVal: "https://env.example", want: "https://flag.example"},
+		{name: "env wins over default", envVal: "https://env.example", want: "https://env.example"},
+		{name: "built-in default when neither set", want: "https://self-music.online"},
+		{name: "trailing slash trimmed", flagVal: "https://flag.example/", want: "https://flag.example"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := resolveBaseURL(tt.flagVal, tt.envVal, "https://self-music.online")
+			if got != tt.want {
+				t.Errorf("resolveBaseURL(%q, %q) = %q, want %q", tt.flagVal, tt.envVal, got, tt.want)
+			}
+		})
+	}
+}
+
 func writeIfaceAddr(t *testing.T, sysClassNet, iface, addr string) {
 	t.Helper()
 	ifaceDir := filepath.Join(sysClassNet, iface)

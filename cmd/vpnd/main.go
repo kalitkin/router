@@ -12,8 +12,16 @@ import (
 
 const (
 	defaultDir     = "/etc/vpn"
-	defaultBaseURL = "https://self-music.online"
+	keeneticDir    = "/opt/etc/vpn"
+	keeneticNDMDir = "/opt/etc/ndm"
 )
+
+// defaultBaseURL is the control-plane endpoint vpnd talks to when neither
+// -base-url nor the VPND_BASE_URL env var is set. It is a var (not a const)
+// so self-hosters can bake in their own deployment at build time:
+//
+//	go build -ldflags "-X main.defaultBaseURL=https://your-server.example" ./cmd/vpnd
+var defaultBaseURL = "https://self-music.online"
 
 // version is set at build time via -ldflags "-X main.version=..." (see build.sh).
 // It is purely informational (reported to the server, and printed by -version
@@ -23,13 +31,18 @@ const (
 var version = "dev"
 
 func main() {
-	dir := flag.String("dir", defaultDir, "credentials directory")
+	dir := flag.String("dir", "", "credentials directory (auto-detected when empty: "+defaultDir+" on OpenWrt, "+keeneticDir+" on Keenetic)")
+	baseURLFlag := flag.String("base-url", "", "control plane base URL (overrides VPND_BASE_URL env and the built-in default)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println(version)
 		return
+	}
+
+	if *dir == "" {
+		*dir = detectDir()
 	}
 
 	creds, err := loadCreds(*dir)
@@ -43,7 +56,7 @@ func main() {
 		DeviceID: creds.deviceID,
 		MAC:      creds.mac,
 		Firmware: firmware(),
-		BaseURL:  defaultBaseURL,
+		BaseURL:  resolveBaseURL(*baseURLFlag, os.Getenv("VPND_BASE_URL"), defaultBaseURL),
 		Version:  version,
 	}
 
@@ -102,6 +115,38 @@ const (
 	openwrtReleasePath  = "/etc/openwrt_release"
 	keeneticReleasePath = "/proc/sys/keenetic/release"
 )
+
+// detectDir returns the credentials directory for the platform vpnd is
+// running on: Keenetic/Entware when its release file or NDM directory is
+// present, OpenWrt (defaultDir) otherwise. Init scripts may still override
+// it explicitly with -dir.
+func detectDir() string {
+	return detectDirFrom(keeneticReleasePath, keeneticNDMDir)
+}
+
+func detectDirFrom(keeneticReleasePath, keeneticNDMPath string) string {
+	if _, err := os.Stat(keeneticReleasePath); err == nil {
+		return keeneticDir
+	}
+	if st, err := os.Stat(keeneticNDMPath); err == nil && st.IsDir() {
+		return keeneticDir
+	}
+	return defaultDir
+}
+
+// resolveBaseURL picks the control-plane base URL: explicit -base-url flag
+// wins, then the VPND_BASE_URL env var, then the built-in default. Any
+// trailing slashes are trimmed so callers can append paths directly.
+func resolveBaseURL(flagVal, envVal, defVal string) string {
+	v := flagVal
+	if v == "" {
+		v = envVal
+	}
+	if v == "" {
+		v = defVal
+	}
+	return strings.TrimRight(v, "/")
+}
 
 // firmware returns the router's firmware version string, or "" if neither
 // platform's version source is present.

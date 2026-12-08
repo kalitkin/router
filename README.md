@@ -382,3 +382,19 @@ cd /root/router && git pull && bash patch-ipk.sh && bash files/deploy.sh
 ```
 
 CI/CD через GitHub Actions: пуш в `main` автоматически пересобирает IPK и/или бинарники vpnd при изменении соответствующих файлов.
+
+## Лицензия и self-hosting
+
+Проект распространяется под лицензией MIT (см. файл LICENSE).
+
+`vpnd` по умолчанию обращается к `https://self-music.online` — публичному Control Plane автора проекта. Для собственного сервера есть три способа переопределения (в порядке приоритета):
+
+```sh
+vpnd -base-url https://your-server.example    # флаг командной строки
+VPND_BASE_URL=https://your-server.example vpnd # переменная окружения
+go build -ldflags "-X main.defaultBaseURL=https://your-server.example" ./cmd/vpnd  # свой дефолт при сборке
+```
+
+Флаг `-dir` можно не задавать: каталог credentials определяется автоматически по маркерам платформы — `/etc/vpn` на OpenWrt, `/opt/etc/vpn` на Keenetic/Entware.
+
+Скрипты `files/deploy*.sh` — референсная деплой-автоматика под сервер автора: пути, домены и CDN-структура там — примеры, они не являются частью runtime-агента.
