@@ -224,10 +224,10 @@ jobs:
         run: |
           echo "Testing endpoints..."
           curl -sf --max-time 10 -o /dev/null \
-            "https://${{ secrets.SSH_HOST }}/router.ipk" && echo "  ✓ router.ipk"
+            "https://self-music.online/router.ipk" && echo "  ✓ router.ipk"
           curl -sf --max-time 10 -o /dev/null \
-            "https://${{ secrets.SSH_HOST }}/packages/latest/armv7/vpnd" && echo "  ✓ vpnd armv7"
+            "https://self-music.online/packages/latest/armv7/vpnd" && echo "  ✓ vpnd armv7"
           curl -sf --max-time 10 -o /dev/null \
-            "https://${{ secrets.SSH_HOST }}/packages/latest/aarch64_cortex-a53/vpnd" && echo "  ✓ vpnd aarch64"
+            "https://self-music.online/packages/latest/aarch64_cortex-a53/vpnd" && echo "  ✓ vpnd aarch64"
           curl -sf --max-time 10 -o /dev/null \
-            "https://${{ secrets.SSH_HOST }}/packages/latest/mipsel_24kc/vpnd" && echo "  ✓ vpnd mipsle"
+            "https://self-music.online/packages/latest/mipsel_24kc/vpnd" && echo "  ✓ vpnd mipsle"
