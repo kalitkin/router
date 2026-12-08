@@ -146,7 +146,14 @@ jobs:
       - name: Setup SSH
         run: |
           mkdir -p ~/.ssh
-          printf '%s' "$SSH_KEY" | tr -d ' \r\n\t' | base64 -d > ~/.ssh/deploy_key
+          # Accept the key as raw PEM/OpenSSH text OR base64-encoded: the old
+          # unconditional `tr -d ' ' | base64 -d` mangled raw PEM headers
+          # ("BEGIN OPENSSH PRIVATE KEY" lost its spaces) and failed ssh-keygen.
+          if printf '%s' "$SSH_KEY" | tr -d '\r\n' | head -n 1 | grep -q "BEGIN"; then
+            printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          else
+            printf '%s' "$SSH_KEY" | tr -d ' \r\n\t' | base64 -d > ~/.ssh/deploy_key
+          fi
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null && echo "SSH key OK"
