@@ -168,7 +168,7 @@ jobs:
       - name: Deploy bypass lists only
         if: needs.detect.outputs.bypass == 'true' && needs.detect.outputs.ipk == 'false'
         run: |
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=30 \
             "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" 'bash -s' << 'ENDSSH'
           set -e
           cd /root/router && git pull
@@ -187,10 +187,10 @@ jobs:
       - name: Upload + deploy IPK
         if: needs.build-ipk.result == 'success'
         run: |
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=30 \
             "$RUNNER_TEMP/router.ipk" \
             "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/tmp/router.ipk"
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=30 \
             "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" 'bash -s' << 'ENDSSH'
           set -e
           cd /root/router && git pull
@@ -208,10 +208,10 @@ jobs:
       - name: Upload + deploy vpnd to CDN
         if: needs.build-go.result == 'success'
         run: |
-          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -r \
+          scp -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=30 -r \
             "$RUNNER_TEMP/dist/" \
             "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/tmp/vpnd-dist"
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o ConnectTimeout=30 \
             "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" 'bash -s' << 'ENDSSH'
           set -e
           cd /root/router && git pull
