@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -77,23 +79,25 @@ func (a *Agent) doHeartbeat(
 	a.mu.Lock()
 	availableServers := a.lastPings
 	cmdResult := a.lastCmdResult
-	a.lastCmdResult = nil // clear — will be sent this heartbeat
-	connectOK := a.lastConnectOK  // HEALTH-01: nil until first L3 test
-	connRTTMs := a.lastConnRTTMs  // HEALTH-01: latest RTT from L3 test
+	a.lastCmdResult = nil        // clear — will be sent this heartbeat
+	connectOK := a.lastConnectOK // HEALTH-01: nil until first L3 test
+	connRTTMs := a.lastConnRTTMs // HEALTH-01: latest RTT from L3 test
 	a.mu.Unlock()
 
 	req := api.HeartbeatReq{
-		IP:               localIP(),
-		FirmwareVersion:  a.cfg.Firmware,
-		AgentVersion:     a.cfg.Version,
-		CurrentServer:    currentServer,
-		AvailableServers: availableServers,
-		CommandResult:    toAPIResult(cmdResult),
-		SingboxRSSKB:     singboxRSSKB(),
-		ConntrackCount:   conntrackCount(),
-		UptimeSec:        int64(time.Since(a.startedAt).Seconds()),
-		ConnectOK:        connectOK,
-		ConnRTTMs:        connRTTMs,
+		IP:                localIP(),
+		FirmwareVersion:   a.cfg.Firmware,
+		AgentVersion:      a.cfg.Version,
+		Arch:              detectArch(a.cfg.Dir),
+		OTAAppliedVersion: readAppliedOTAVersion(a.cfg.Dir),
+		CurrentServer:     currentServer,
+		AvailableServers:  availableServers,
+		CommandResult:     toAPIResult(cmdResult),
+		SingboxRSSKB:      singboxRSSKB(),
+		ConntrackCount:    conntrackCount(),
+		UptimeSec:         int64(time.Since(a.startedAt).Seconds()),
+		ConnectOK:         connectOK,
+		ConnRTTMs:         connRTTMs,
 	}
 
 	resp, err := a.api.Heartbeat(ctx, req)
@@ -186,6 +190,33 @@ func (a *Agent) doHeartbeat(
 }
 
 // ── metrics helpers ────────────────────────────────────────────────────────────
+
+// detectArch returns the architecture name used in OTA/CDN paths
+// (e.g. "mipsel_24kc", "aarch64_cortex-a53"): 1) the <dir>/arch file written
+// by installers, 2) DISTRIB_ARCH from /etc/openwrt_release, 3) runtime.GOARCH
+// as a last resort (closer to the generic CDN aliases like "arm64"/"mipsle").
+func detectArch(dir string) string {
+	return detectArchFrom(dir, "/etc/openwrt_release")
+}
+
+func detectArchFrom(dir, openwrtReleasePath string) string {
+	if data, err := os.ReadFile(filepath.Join(dir, "arch")); err == nil {
+		if v := strings.TrimSpace(string(data)); v != "" {
+			return v
+		}
+	}
+	if data, err := os.ReadFile(openwrtReleasePath); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "DISTRIB_ARCH=") {
+				v := strings.Trim(strings.TrimPrefix(line, "DISTRIB_ARCH="), "'\" \t\r")
+				if v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return runtime.GOARCH
+}
 
 // singboxRSSKB returns VmRSS of the sing-box process in kB (0 if not found).
 func singboxRSSKB() int64 {

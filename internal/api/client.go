@@ -24,10 +24,10 @@ type Client struct {
 
 func NewClient(baseURL, token string) *Client {
 	transport := &http.Transport{
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		MaxIdleConns:        4,
-		IdleConnTimeout:     60 * time.Second,
-		DisableCompression:  false,
+		TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
+		MaxIdleConns:       4,
+		IdleConnTimeout:    60 * time.Second,
+		DisableCompression: false,
 	}
 	return &Client{
 		baseURL: baseURL,
@@ -49,15 +49,17 @@ type ServerInfo struct {
 }
 
 type HeartbeatReq struct {
-	IP               string         `json:"ip,omitempty"`
-	FirmwareVersion  string         `json:"firmware_version,omitempty"`
-	AgentVersion     string         `json:"agent_version,omitempty"` // vpnd's own build version — lets the server target OTA per-device instead of blindly advertising update_available to everyone
-	CurrentServer    string         `json:"current_server,omitempty"`
-	AvailableServers []ServerInfo   `json:"available_servers,omitempty"`
-	CommandResult    *CommandResult `json:"command_result,omitempty"`
-	SingboxRSSKB     int64          `json:"singbox_rss_kb,omitempty"`
-	ConntrackCount   int            `json:"conntrack_count,omitempty"`
-	UptimeSec        int64          `json:"uptime_sec,omitempty"`
+	IP                string         `json:"ip,omitempty"`
+	FirmwareVersion   string         `json:"firmware_version,omitempty"`
+	AgentVersion      string         `json:"agent_version,omitempty"`       // vpnd's own build version — lets the server target OTA per-device instead of blindly advertising update_available to everyone
+	Arch              string         `json:"arch,omitempty"`                // OpenWrt/Entware arch (e.g. mipsel_24kc) — server substitutes it into {arch} OTA URL templates
+	OTAAppliedVersion string         `json:"ota_applied_version,omitempty"` // server-advertised version last confirmed applied locally (ota_applied_version file); "" if never OTA-updated
+	CurrentServer     string         `json:"current_server,omitempty"`
+	AvailableServers  []ServerInfo   `json:"available_servers,omitempty"`
+	CommandResult     *CommandResult `json:"command_result,omitempty"`
+	SingboxRSSKB      int64          `json:"singbox_rss_kb,omitempty"`
+	ConntrackCount    int            `json:"conntrack_count,omitempty"`
+	UptimeSec         int64          `json:"uptime_sec,omitempty"`
 	// HEALTH-01: real connectivity signal from L3 health check.
 	// nil = not yet tested (omitted from JSON); false = tested and failed.
 	ConnectOK *bool `json:"connect_ok,omitempty"`
