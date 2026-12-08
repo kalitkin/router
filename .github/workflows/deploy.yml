@@ -155,8 +155,11 @@ jobs:
             printf '%s' "$SSH_KEY" | tr -d ' \r\n\t' | base64 -d > ~/.ssh/deploy_key
           fi
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null && echo "SSH key OK"
+          # keyscan must never fail the step (bash -e): if the host is
+          # unreachable, the real ssh/scp steps below report it properly.
+          ssh-keyscan -H -T 10 "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          echo "deploy_key bytes: $(wc -c < ~/.ssh/deploy_key)"
+          if ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null; then echo "SSH key OK"; else echo "SSH KEY INVALID"; exit 1; fi
         env:
           SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
