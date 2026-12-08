@@ -48,12 +48,29 @@ type ServerInfo struct {
 	PingMS int    `json:"ping_ms,omitempty"`
 }
 
+// ProfileInfo is the cloud-visible metadata of one local profile.
+// Deliberately secret-free: no URLs, no configs, no keys (Brief §3.1/§10) —
+// the Control Plane learns ids, names, states and hashes only.
+type ProfileInfo struct {
+	ID            string `json:"profile_id"`
+	Name          string `json:"name"`
+	SourceType    string `json:"source_type"`
+	State         string `json:"state"`
+	Outbounds     int    `json:"outbounds"`
+	ConfigHash    string `json:"config_hash"`
+	LastKnownGood bool   `json:"last_known_good,omitempty"`
+	Active        bool   `json:"active"`
+}
+
 type HeartbeatReq struct {
 	IP                string         `json:"ip,omitempty"`
 	FirmwareVersion   string         `json:"firmware_version,omitempty"`
 	AgentVersion      string         `json:"agent_version,omitempty"`       // vpnd's own build version — lets the server target OTA per-device instead of blindly advertising update_available to everyone
 	Arch              string         `json:"arch,omitempty"`                // OpenWrt/Entware arch (e.g. mipsel_24kc) — server substitutes it into {arch} OTA URL templates
 	OTAAppliedVersion string         `json:"ota_applied_version,omitempty"` // server-advertised version last confirmed applied locally (ota_applied_version file); "" if never OTA-updated
+	EngineRunning     bool           `json:"engine_running"`                // sing-box process alive (unified status, Brief §13)
+	ActiveProfile     string         `json:"active_profile,omitempty"`      // currently active local profile id ("" = cloud/native flow)
+	Profiles          []ProfileInfo  `json:"profiles,omitempty"`            // local profile metadata (no secrets — Brief §3.1)
 	CurrentServer     string         `json:"current_server,omitempty"`
 	AvailableServers  []ServerInfo   `json:"available_servers,omitempty"`
 	CommandResult     *CommandResult `json:"command_result,omitempty"`

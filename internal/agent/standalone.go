@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/kalitkin/router/internal/profile"
@@ -72,31 +73,13 @@ func (a *Agent) standaloneCheck(lastHash *string) {
 
 	a.log.Printf("standalone: applying profile %s (%q) hash=%s…", id, meta.Name, h[:12])
 
-	if err := a.sb.Backup(); err != nil {
-		a.log.Printf("standalone: backup warning: %v", err)
-	}
-	if err := a.sb.Apply(cfgBytes); err != nil {
-		a.log.Printf("standalone: apply failed: %v — rolling back", err)
-		if rbErr := a.sb.Rollback(); rbErr != nil {
-			a.log.Printf("standalone: rollback failed: %v", rbErr)
-		}
-		_ = a.store.SetState(id, profile.StateFailed, err.Error())
+	if err := a.applyProfileConfig(id, cfgBytes); err != nil {
 		*lastHash = h // don't retry the same broken config every tick
 		if lkg, ok := a.store.LastKnownGood(); ok && lkg.ID != id {
 			a.log.Printf("standalone: reactivating last-known-good profile %s", lkg.ID)
 			_ = a.store.SetActive(lkg.ID)
 		}
 		return
-	}
-
-	_ = a.store.MarkLastKnownGood(id)
-	_ = a.store.SetState(id, profile.StateActive, "")
-	if saved := a.readSavedServer(); saved != "" {
-		if cur, _ := a.sb.CurrentServer(); cur != saved {
-			if err := a.sb.SwitchServer(saved); err != nil {
-				a.log.Printf("standalone: restore selector %q: %v", saved, err)
-			}
-		}
 	}
 	*lastHash = h
 	a.log.Printf("standalone: applied profile %s (%q)", id, meta.Name)
@@ -119,4 +102,50 @@ func (a *Agent) standaloneRefresh() {
 	} else {
 		a.log.Printf("standalone: profile %s unchanged after refresh", id)
 	}
+}
+
+// applyProfileConfig is the shared safe-apply path for stored profiles:
+// backup current sing-box config, apply, roll back on failure. On success
+// the profile is marked last-known-good + active-state; on failure it is
+// marked failed (the active pointer is the caller's responsibility).
+func (a *Agent) applyProfileConfig(id string, cfgBytes []byte) error {
+	if err := a.sb.Backup(); err != nil {
+		a.log.Printf("apply profile %s: backup warning: %v", id, err)
+	}
+	if err := a.sb.Apply(cfgBytes); err != nil {
+		a.log.Printf("apply profile %s: apply failed: %v — rolling back", id, err)
+		if rbErr := a.sb.Rollback(); rbErr != nil {
+			a.log.Printf("apply profile %s: rollback failed: %v", id, rbErr)
+		}
+		_ = a.store.SetState(id, profile.StateFailed, err.Error())
+		return err
+	}
+	_ = a.store.MarkLastKnownGood(id)
+	_ = a.store.SetState(id, profile.StateActive, "")
+	if saved := a.readSavedServer(); saved != "" {
+		if cur, _ := a.sb.CurrentServer(); cur != saved {
+			if err := a.sb.SwitchServer(saved); err != nil {
+				a.log.Printf("apply profile %s: restore selector %q: %v", id, saved, err)
+			}
+		}
+	}
+	return nil
+}
+
+// activateStoredProfile applies a stored profile and, only on success,
+// makes it the active pointer. Used by cloud profile_activate commands
+// and profile_import with activate=1. On failure the previously active
+// profile/pointer is untouched (sing-box config was rolled back).
+func (a *Agent) activateStoredProfile(id string) error {
+	_, cfgBytes, err := a.store.Get(id)
+	if err != nil {
+		return err
+	}
+	if len(cfgBytes) == 0 {
+		return fmt.Errorf("profile %s has no config", id)
+	}
+	if err := a.applyProfileConfig(id, cfgBytes); err != nil {
+		return err
+	}
+	return a.store.SetActive(id)
 }

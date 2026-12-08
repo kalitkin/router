@@ -177,6 +177,26 @@ func TestStoreSourceURLStoredSeparatelyFromMeta(t *testing.T) {
 	}
 }
 
+func TestStoreClearActive(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if err := s.Save(testMeta("p1", "One"), nil, []byte("{}"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetActive("p1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearActive(); err != nil {
+		t.Fatalf("ClearActive: %v", err)
+	}
+	if got := s.ActiveID(); got != "" {
+		t.Errorf("ActiveID after ClearActive = %q", got)
+	}
+	// Clearing again is a no-op, not an error.
+	if err := s.ClearActive(); err != nil {
+		t.Errorf("second ClearActive: %v", err)
+	}
+}
+
 func TestStoreSetStateRecordsError(t *testing.T) {
 	s := NewStore(t.TempDir())
 	if err := s.Save(testMeta("p1", "One"), nil, []byte("{}"), ""); err != nil {

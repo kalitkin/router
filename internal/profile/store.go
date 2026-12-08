@@ -190,6 +190,15 @@ func (s *Store) SetActive(id string) error {
 	return writeFilePerm(s.activePath(), []byte(id+"\n"), 0644)
 }
 
+// ClearActive removes the active-profile pointer (no-op if unset).
+// In managed mode the next reconcile tick resumes the cloud config.
+func (s *Store) ClearActive() error {
+	if err := os.Remove(s.activePath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 // SetState updates lifecycle state and last error of a profile.
 func (s *Store) SetState(id, state, errMsg string) error {
 	m, err := s.readMeta(id)

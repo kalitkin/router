@@ -67,6 +67,14 @@ func (a *Agent) applySubLink(subLink string) error {
 		return nil
 	}
 
+	// A locally activated profile (imported via CLI or cloud
+	// profile_activate command) takes precedence over the cloud config
+	// until it is deleted or use_cloud clears the active pointer.
+	if active := a.activeProfileID(); active != "" {
+		a.log.Printf("reconcile: local profile %s active — skipping cloud config", active)
+		return nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

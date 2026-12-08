@@ -12,7 +12,7 @@ import (
 // Designed for easy extension: add new types without changing the transport.
 type Command struct {
 	ID        string            `json:"id"`                   // UUID — prevents re-execution
-	Type      string            `json:"type"`                 // switch|restart|update|status
+	Type      string            `json:"type"`                 // switch|restart|update|status|profile_import|profile_activate|profile_refresh|profile_delete|use_cloud
 	Params    map[string]string `json:"params,omitempty"`     // type-specific parameters
 	ExpiresAt int64             `json:"expires_at,omitempty"` // unix timestamp, 0 = no expiry
 }
@@ -81,6 +81,60 @@ func (a *Agent) executeCommand(cmd *Command) CommandResult {
 		output["current_server"] = server
 		output["servers"] = strings.Join(servers, ",")
 		a.log.Printf("command %s: status collected", cmd.ID)
+
+	case "profile_import":
+		return a.execProfileImport(cmd)
+
+	case "profile_activate":
+		id := cmd.Params["profile_id"]
+		if id == "" {
+			return failResult(cmd.ID, "missing param: profile_id")
+		}
+		if err := a.activateStoredProfile(id); err != nil {
+			return failResult(cmd.ID, err.Error())
+		}
+		a.log.Printf("command %s: activated local profile %s", cmd.ID, id)
+		return CommandResult{ID: cmd.ID, Success: true, Output: map[string]string{"profile_id": id, "activated": "true"}}
+
+	case "profile_refresh":
+		id := cmd.Params["profile_id"]
+		if id == "" {
+			return failResult(cmd.ID, "missing param: profile_id")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		changed, err := a.lifecycle.Refresh(ctx, id)
+		cancel()
+		if err != nil {
+			return failResult(cmd.ID, err.Error())
+		}
+		output = map[string]string{"profile_id": id, "changed": boolStr(changed)}
+		if changed && a.store.ActiveID() == id {
+			if err := a.activateStoredProfile(id); err != nil {
+				output["applied"] = "false"
+				output["apply_error"] = err.Error()
+			} else {
+				output["applied"] = "true"
+			}
+		}
+		a.log.Printf("command %s: refreshed profile %s (changed=%v)", cmd.ID, id, changed)
+
+	case "profile_delete":
+		id := cmd.Params["profile_id"]
+		if id == "" {
+			return failResult(cmd.ID, "missing param: profile_id")
+		}
+		if err := a.store.Delete(id); err != nil {
+			return failResult(cmd.ID, err.Error())
+		}
+		output["profile_id"] = id
+		a.log.Printf("command %s: deleted local profile %s", cmd.ID, id)
+
+	case "use_cloud":
+		if err := a.store.ClearActive(); err != nil {
+			return failResult(cmd.ID, err.Error())
+		}
+		output["mode"] = "cloud"
+		a.log.Printf("command %s: local profile deactivated, cloud config resumes", cmd.ID)
 
 	default:
 		return failResult(cmd.ID, fmt.Sprintf("unknown command type: %s", cmd.Type))
