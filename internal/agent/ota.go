@@ -49,6 +49,7 @@ var otaHTTPClient = &http.Client{
 type otaMarker struct {
 	FromVersion string    `json:"from_version"`
 	ToVersion   string    `json:"to_version"`
+	ToHash      string    `json:"to_hash"` // sha256 of the binary performUpdate installed; lets confirmPendingUpdate detect it's been replaced out-of-band since
 	Attempts    int       `json:"attempts"`
 	StartedAt   time.Time `json:"started_at"`
 }
@@ -157,7 +158,8 @@ func (a *Agent) performUpdate(toVersion, url string) error {
 	newPath := binPath + ".new"
 	prevPath := binPath + ".prev"
 
-	if err := downloadAndVerify(url, newPath); err != nil {
+	newHash, err := downloadAndVerify(url, newPath)
+	if err != nil {
 		os.Remove(newPath)
 		return fmt.Errorf("download: %w", err)
 	}
@@ -179,7 +181,7 @@ func (a *Agent) performUpdate(toVersion, url string) error {
 		return fmt.Errorf("install new binary: %w", err)
 	}
 
-	marker := &otaMarker{FromVersion: a.cfg.Version, ToVersion: toVersion, Attempts: 1, StartedAt: time.Now()}
+	marker := &otaMarker{FromVersion: a.cfg.Version, ToVersion: toVersion, ToHash: newHash, Attempts: 1, StartedAt: time.Now()}
 	if err := writeOTAMarker(a.cfg.Dir, marker); err != nil {
 		a.log.Printf("ota: WARNING could not persist pending marker, rollback safety net is degraded: %v", err)
 	}
@@ -202,10 +204,37 @@ func (a *Agent) performUpdate(toVersion, url string) error {
 // performUpdate left a pending marker, this process IS the newly installed
 // binary — it must reach one successful heartbeat within otaConfirmWindow or
 // get rolled back. Runs the wait in a goroutine so it never blocks startup.
+//
+// The marker can go stale if something *other* than our own re-exec ends up
+// running next — e.g. an admin does `opkg install --force-reinstall` on top
+// of an unconfirmed OTA. opkg has no idea ota_pending.json exists and never
+// clears it, so without the hash check below that reinstalled binary would
+// start up, find the leftover marker, and — if it doesn't rack up a heartbeat
+// within otaConfirmWindow (or if Attempts was already at otaMaxAttempts) —
+// get silently swapped out for vpnd.prev, undoing the admin's manual install.
+// Comparing the running binary's hash against the one the marker was written
+// for detects exactly this case and backs off instead of acting on state that
+// doesn't describe the binary we actually are.
 func (a *Agent) confirmPendingUpdate() {
 	marker, err := readOTAMarker(a.cfg.Dir)
 	if err != nil {
 		return // no pending update — ordinary startup
+	}
+
+	if marker.ToHash != "" {
+		if binPath, hashErr := os.Executable(); hashErr == nil {
+			if runningHash, hashErr := hashFile(binPath); hashErr == nil {
+				if !strings.EqualFold(runningHash, marker.ToHash) {
+					a.log.Printf("ota: pending marker for %q -> %q does not match the running binary — replaced out-of-band (manual reinstall?), discarding stale marker", marker.FromVersion, marker.ToVersion)
+					clearOTAMarker(a.cfg.Dir)
+					return
+				}
+			} else {
+				a.log.Printf("ota: could not hash running binary to validate pending marker: %v — proceeding with confirm anyway", hashErr)
+			}
+		} else {
+			a.log.Printf("ota: could not resolve own binary path to validate pending marker: %v — proceeding with confirm anyway", hashErr)
+		}
 	}
 
 	a.log.Printf("ota: resuming after update %q -> %q (boot attempt %d)", marker.FromVersion, marker.ToVersion, marker.Attempts)
@@ -283,30 +312,43 @@ func (a *Agent) rollbackUpdate() {
 // and CDN/MITM tampering of the binary alone), not a signature: a compromised
 // deploy pipeline could still publish a matching pair. See
 // project_bypass_list_signing_gap for the same caveat on the bypass lists.
-func downloadAndVerify(url, destPath string) error {
+func downloadAndVerify(url, destPath string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), otaDownloadTimeout)
 	defer cancel()
 
 	wantHash, err := fetchChecksum(ctx, url+".sha256")
 	if err != nil {
-		return fmt.Errorf("fetch checksum: %w", err)
+		return "", fmt.Errorf("fetch checksum: %w", err)
 	}
 
 	data, err := fetchBody(ctx, url, otaMaxBinarySize)
 	if err != nil {
-		return fmt.Errorf("fetch binary: %w", err)
+		return "", fmt.Errorf("fetch binary: %w", err)
 	}
 	if len(data) == 0 {
-		return errors.New("empty binary download")
+		return "", errors.New("empty binary download")
 	}
 
 	got := sha256.Sum256(data)
 	gotHex := hex.EncodeToString(got[:])
 	if !strings.EqualFold(gotHex, wantHash) {
-		return fmt.Errorf("checksum mismatch: got %s want %s", gotHex, wantHash)
+		return "", fmt.Errorf("checksum mismatch: got %s want %s", gotHex, wantHash)
 	}
 
-	return os.WriteFile(destPath, data, 0755)
+	if err := os.WriteFile(destPath, data, 0755); err != nil {
+		return "", err
+	}
+	return gotHex, nil
+}
+
+// hashFile returns the lowercase hex sha256 of the file at path.
+func hashFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func fetchChecksum(ctx context.Context, url string) (string, error) {

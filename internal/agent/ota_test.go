@@ -131,6 +131,28 @@ func TestOTAMarkerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestConfirmPendingUpdateDiscardsMarkerOnHashMismatch(t *testing.T) {
+	dir := t.TempDir()
+	a := New(Config{Dir: dir})
+
+	marker := &otaMarker{FromVersion: "abc123", ToVersion: "1.4.0", ToHash: "not-the-hash-of-anything-real", Attempts: 1, StartedAt: time.Now()}
+	if err := writeOTAMarker(dir, marker); err != nil {
+		t.Fatalf("writeOTAMarker() error = %v", err)
+	}
+
+	// confirmPendingUpdate returns synchronously on a hash mismatch — it never
+	// reaches the goroutine that would wait on a heartbeat or roll back, so no
+	// waiting is needed here.
+	a.confirmPendingUpdate()
+
+	if _, err := readOTAMarker(dir); err == nil {
+		t.Error("confirmPendingUpdate() left a stale marker in place after a hash mismatch, want it discarded")
+	}
+	if got := readAppliedOTAVersion(dir); got != "" {
+		t.Errorf("confirmPendingUpdate() on a hash mismatch should not mark the update applied, got %q", got)
+	}
+}
+
 func TestReadAppliedOTAVersion(t *testing.T) {
 	dir := t.TempDir()
 
@@ -198,11 +220,14 @@ func TestDownloadAndVerify(t *testing.T) {
 			defer srv.Close()
 
 			dest := filepath.Join(t.TempDir(), "vpnd.new")
-			err := downloadAndVerify(srv.URL+"/vpnd", dest)
+			gotHash, err := downloadAndVerify(srv.URL+"/vpnd", dest)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("downloadAndVerify() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if !tt.wantErr {
+				if gotHash != hexSum {
+					t.Errorf("downloadAndVerify() hash = %q, want %q", gotHash, hexSum)
+				}
 				got, readErr := os.ReadFile(dest)
 				if readErr != nil {
 					t.Fatalf("read downloaded file: %v", readErr)
@@ -222,7 +247,7 @@ func TestDownloadAndVerifyMissingChecksum(t *testing.T) {
 	defer srv.Close()
 
 	dest := filepath.Join(t.TempDir(), "vpnd.new")
-	if err := downloadAndVerify(srv.URL+"/vpnd", dest); err == nil {
+	if _, err := downloadAndVerify(srv.URL+"/vpnd", dest); err == nil {
 		t.Fatal("downloadAndVerify() with missing checksum endpoint should error")
 	}
 	if _, err := os.Stat(dest); err == nil {
