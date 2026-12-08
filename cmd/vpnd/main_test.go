@@ -201,6 +201,54 @@ func TestResolveBaseURL(t *testing.T) {
 	}
 }
 
+func TestLoadCredsStandaloneWhenNoToken(t *testing.T) {
+	dir := t.TempDir()
+	creds, standalone, err := loadCreds(dir)
+	if err != nil {
+		t.Fatalf("loadCreds(empty dir): %v", err)
+	}
+	if !standalone {
+		t.Error("standalone = false, want true when no token file")
+	}
+	if creds.token != "" {
+		t.Errorf("token = %q, want empty", creds.token)
+	}
+}
+
+func TestLoadCredsManagedWithToken(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte("abc123\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "device_id"), []byte("dev-1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	creds, standalone, err := loadCreds(dir)
+	if err != nil {
+		t.Fatalf("loadCreds: %v", err)
+	}
+	if standalone {
+		t.Error("standalone = true, want false when token present")
+	}
+	if creds.token != "abc123" || creds.deviceID != "dev-1" {
+		t.Errorf("creds = %+v", creds)
+	}
+}
+
+func TestLoadCredsWhitespaceTokenStandalone(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte("  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, standalone, err := loadCreds(dir)
+	if err != nil {
+		t.Fatalf("loadCreds: %v", err)
+	}
+	if !standalone {
+		t.Error("whitespace-only token should be standalone")
+	}
+}
+
 func writeIfaceAddr(t *testing.T, sysClassNet, iface, addr string) {
 	t.Helper()
 	ifaceDir := filepath.Join(sysClassNet, iface)

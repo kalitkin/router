@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kalitkin/router/internal/api"
+	"github.com/kalitkin/router/internal/profile"
 	"github.com/kalitkin/router/internal/singbox"
 )
 
@@ -34,6 +35,10 @@ type Config struct {
 	Firmware string
 	BaseURL  string
 	Version  string // vpnd's own build version, informational (see ota.go)
+	// Mode: "managed" (Control Plane heartbeat/commands/OTA) or
+	// "standalone" (local profiles only, no cloud credentials — Brief §3.2).
+	// Empty means managed, preserving pre-standalone behavior.
+	Mode string
 }
 
 type Agent struct {
@@ -51,8 +56,8 @@ type Agent struct {
 	safeModeUntil time.Time
 
 	// health state
-	l2FailCount   int
-	l3FailCount   int
+	l2FailCount int
+	l3FailCount int
 	// HEALTH-01: cached L3 connectivity result reported in heartbeat.
 	// nil = not yet tested (omitted from JSON payload).
 	lastConnectOK *bool
@@ -71,28 +76,38 @@ type Agent struct {
 	startedAt     time.Time // for UptimeSec in heartbeat
 
 	// server ping cache (TASK-02): refreshed every pingRefreshInterval
-	lastPings     []api.ServerInfo
-	lastPingAt    time.Time
+	lastPings  []api.ServerInfo
+	lastPingAt time.Time
 
 	// ota state (see ota.go)
 	otaInProgress    bool
-	otaLastVersion   string    // server's update_version we last attempted (dedup key)
+	otaLastVersion   string // server's update_version we last attempted (dedup key)
 	otaLastAttempt   time.Time
 	heartbeatOKCount int // incremented on every successful heartbeat; used by confirmPendingUpdate to detect the new binary is alive without a channel-lifecycle dance
 
 	// inter-loop signalling
 	forceReconcile chan struct{}
+
+	// standalone profile store (local profiles; unused in managed mode
+	// beyond the store existing on disk)
+	store     *profile.Store
+	lifecycle *profile.Lifecycle
 }
 
 func New(cfg Config) *Agent {
-	return &Agent{
+	a := &Agent{
 		cfg:            cfg,
-		api:            api.NewClient(cfg.BaseURL, cfg.Token),
 		sb:             singbox.NewManager(cfg.Dir),
 		log:            log.New(os.Stderr, "[vpnd] ", log.LstdFlags),
 		forceReconcile: make(chan struct{}, 1),
 		startedAt:      time.Now(),
+		store:          profile.NewStore(cfg.Dir),
 	}
+	a.lifecycle = &profile.Lifecycle{Store: a.store}
+	if cfg.Mode != "standalone" {
+		a.api = api.NewClient(cfg.BaseURL, cfg.Token)
+	}
+	return a
 }
 
 // Run starts all loops and blocks until SIGINT/SIGTERM.
@@ -117,13 +132,23 @@ func (a *Agent) Run() {
 
 	var wg sync.WaitGroup
 
-	for _, fn := range []func(){
-		func() { a.heartbeatLoop(ctx, configCh, cmdCh) },
-		func() { a.reconcileLoop(ctx, configCh) },
-		func() { a.healthLoop(ctx) },
-		func() { a.commandLoop(ctx, cmdCh) },
-		func() { a.memWatchLoop(ctx) },
-	} {
+	var loops []func()
+	if a.cfg.Mode == "standalone" {
+		loops = []func(){
+			func() { a.standaloneReconcileLoop(ctx) },
+			func() { a.healthLoop(ctx) },
+			func() { a.memWatchLoop(ctx) },
+		}
+	} else {
+		loops = []func(){
+			func() { a.heartbeatLoop(ctx, configCh, cmdCh) },
+			func() { a.reconcileLoop(ctx, configCh) },
+			func() { a.healthLoop(ctx) },
+			func() { a.commandLoop(ctx, cmdCh) },
+			func() { a.memWatchLoop(ctx) },
+		}
+	}
+	for _, fn := range loops {
 		wg.Add(1)
 		go func(f func()) {
 			defer wg.Done()
@@ -131,9 +156,11 @@ func (a *Agent) Run() {
 		}(fn)
 	}
 
-	a.confirmPendingUpdate()
+	if a.cfg.Mode != "standalone" {
+		a.confirmPendingUpdate()
+	}
 
-	a.log.Printf("started: device=%s mac=%s version=%s", a.cfg.DeviceID, a.cfg.MAC, a.cfg.Version)
+	a.log.Printf("started: mode=%s device=%s mac=%s version=%s", a.mode(), a.cfg.DeviceID, a.cfg.MAC, a.cfg.Version)
 
 	<-sig
 	a.log.Println("shutting down")

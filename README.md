@@ -383,6 +383,23 @@ cd /root/router && git pull && bash patch-ipk.sh && bash files/deploy.sh
 
 CI/CD через GitHub Actions: пуш в `main` автоматически пересобирает IPK и/или бинарники vpnd при изменении соответствующих файлов.
 
+## Standalone-режим и локальные профили
+
+Если в каталоге credentials нет файла `token`, vpnd работает автономно (Standalone): облако и Telegram-регистрация не требуются, VPN управляется локальными профилями. Поддерживается импорт подписок сторонних провайдеров:
+
+```sh
+vpnd profile import --file subs.txt --activate      # файл с URI-ссылками / sing-box JSON
+vpnd profile import --url https://provider.example/sub --activate
+vpnd profile list                                    # список профилей (*active* — текущий)
+vpnd profile show <id>                               # метаданные профиля (без секретов)
+vpnd profile activate <id>                           # переключить профиль (применяется за ~10 сек)
+vpnd profile refresh <id>                            # перечитать подписку по URL
+vpnd profile delete <id>
+vpnd profile status                                  # режим, активный профиль
+```
+
+Поддерживаемые форматы импорта: sing-box JSON, base64-подписки (JSON или список URI внутри) и URI — `vless://` (в т.ч. Reality/Vision/WS/gRPC), `vmess://`, `trojan://`, `ss://`, `hysteria2://`. Каждый конфиг перед применением проверяется родным `sing-box check`; неудачный импорт или применение откатывается к последней рабочей конфигурации. Секреты подписок хранятся только на роутере (файлы 0600) и никуда не отправляются.
+
 ## Лицензия и self-hosting
 
 Проект распространяется под лицензией MIT (см. файл LICENSE).

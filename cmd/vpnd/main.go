@@ -31,6 +31,10 @@ var defaultBaseURL = "https://self-music.online"
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "profile" {
+		os.Exit(runProfileCLI(os.Args[2:]))
+	}
+
 	dir := flag.String("dir", "", "credentials directory (auto-detected when empty: "+defaultDir+" on OpenWrt, "+keeneticDir+" on Keenetic)")
 	baseURLFlag := flag.String("base-url", "", "control plane base URL (overrides VPND_BASE_URL env and the built-in default)")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -45,9 +49,14 @@ func main() {
 		*dir = detectDir()
 	}
 
-	creds, err := loadCreds(*dir)
+	creds, standalone, err := loadCreds(*dir)
 	if err != nil {
 		log.Fatalf("vpnd: %v", err)
+	}
+
+	mode := "managed"
+	if standalone {
+		mode = "standalone"
 	}
 
 	cfg := agent.Config{
@@ -58,6 +67,7 @@ func main() {
 		Firmware: firmware(),
 		BaseURL:  resolveBaseURL(*baseURLFlag, os.Getenv("VPND_BASE_URL"), defaultBaseURL),
 		Version:  version,
+		Mode:     mode,
 	}
 
 	agent.New(cfg).Run()
@@ -69,18 +79,20 @@ type creds struct {
 	mac      string
 }
 
-func loadCreds(dir string) (creds, error) {
-	token, err := readFile(dir, "token")
-	if err != nil || token == "" {
-		return creds{}, fmt.Errorf("no token — device not registered")
-	}
+// loadCreds reads device credentials from dir. A missing/empty token means
+// Standalone mode (BackDoor Brief §3.2): vpnd then runs purely on local
+// profiles imported onto the device and needs no Control Plane credentials
+// at all. Returns (creds, standalone, error).
+func loadCreds(dir string) (creds, bool, error) {
+	token, _ := readFile(dir, "token")
 	deviceID, _ := readFile(dir, "device_id")
 	mac, _ := readFile(dir, "mac")
 
 	if mac == "" {
 		mac = detectMAC()
 	}
-	return creds{token: token, deviceID: deviceID, mac: mac}, nil
+	c := creds{token: token, deviceID: deviceID, mac: mac}
+	return c, token == "", nil
 }
 
 func readFile(dir, name string) (string, error) {
