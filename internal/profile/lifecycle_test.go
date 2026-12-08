@@ -194,6 +194,8 @@ func TestDiscoverSingBoxBinaryFromLayout(t *testing.T) {
 	if err := os.WriteFile(binPath, []byte("fake"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// Discovery requires the executable bit on non-Windows platforms.
+	_ = os.Chmod(binPath, 0755)
 	got := DiscoverSingBoxBinary(creds)
 	want := filepath.Clean(binPath)
 	if got != want {
