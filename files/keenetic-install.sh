@@ -8,6 +8,7 @@ CDN="https://cdn.self-music.ru/packages/latest"
 CDN_FB="https://self-music.online/packages/latest"
 SCRIPTS="https://cdn.self-music.ru/packages/scripts"
 SCRIPTS_FB="https://self-music.online/router/keenetic"
+SCRIPTS_GH="https://raw.githubusercontent.com/kalitkin/router/main/files"
 VPND_GH="https://github.com/kalitkin/router/releases/download/vpnd-1.3.0-r31"
 LOG="/tmp/vpn-keenetic-install.log"
 
@@ -89,7 +90,10 @@ try_vpnd() {
 }
 
 log "Downloading vpnd..."
-if try_vpnd "$CDN" || try_vpnd "$CDN_FB"; then
+# Prefer Amsterdam (new build), then CDN, then GitHub. The CDN may be stale.
+if try_vpnd "$CDN_FB"; then
+    log "vpnd source: main"
+elif try_vpnd "$CDN"; then
     log "vpnd source: CDN"
 elif curl -sf -o /opt/usr/bin/vpnd.new "$VPND_GH/vpnd-$ARCH" \
      && curl -sf -o /tmp/vpnd.sha256 "$VPND_GH/vpnd-$ARCH.sha256" \
@@ -97,7 +101,7 @@ elif curl -sf -o /opt/usr/bin/vpnd.new "$VPND_GH/vpnd-$ARCH" \
     log "vpnd source: GitHub Release"
     chmod +x /opt/usr/bin/vpnd.new
 else
-    log "ERROR: failed to download vpnd (tried $CDN, $CDN_FB, GitHub)"
+    log "ERROR: failed to download vpnd (tried main, CDN, GitHub)"
     exit 1
 fi
 mv /opt/usr/bin/vpnd.new /opt/usr/bin/vpnd
@@ -132,10 +136,16 @@ fi
 
 log "Installing init scripts..."
 
-# get_script <name> <out> — try CDN scripts, fall back to Amsterdam
+# get_script <name> <out> — prefer repo/GitHub (Keenetic-specific),
+# then Amsterdam main, then CDN (last; may be stale)
 get_script() {
-    curl -sf -o "$2" "$SCRIPTS/$1" && return 0
-    curl -sf -o "$2" "$SCRIPTS_FB/$1"
+    case "$1" in
+        vpn-connect.sh) _gh="$SCRIPTS_GH/vpn-connect-keenetic.sh" ;;
+        *)              _gh="$SCRIPTS_GH/$1" ;;
+    esac
+    curl -sf -o "$2" "$_gh" && return 0
+    curl -sf -o "$2" "$SCRIPTS_FB/$1" && return 0
+    curl -sf -o "$2" "$SCRIPTS/$1"
 }
 
 get_script S99vpnd        /opt/etc/init.d/S99vpnd  || { log "ERROR: S99vpnd download failed";  exit 1; }
