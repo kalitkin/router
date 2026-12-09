@@ -1,10 +1,14 @@
 #!/bin/sh
 # Keenetic VPN Installer
-# Usage:  curl -s https://self-music.online/router/keenetic-install.sh | sh
+# Usage:  curl -s https://cdn.self-music.ru/packages/keenetic-install.sh | sh
 # Requires: Entware installed (/opt), internet access
+# Sources: cdn.self-music.ru (Moscow) -> self-music.online (Amsterdam) -> GitHub Release for vpnd
 
-CDN="https://self-music.online/packages/latest"
-SCRIPTS="https://self-music.online/router/keenetic"
+CDN="https://cdn.self-music.ru/packages/latest"
+CDN_FB="https://self-music.online/packages/latest"
+SCRIPTS="https://cdn.self-music.ru/packages/scripts"
+SCRIPTS_FB="https://self-music.online/router/keenetic"
+VPND_GH="https://github.com/kalitkin/router/releases/download/vpnd-1.3.0-r31"
 LOG="/tmp/vpn-keenetic-install.log"
 
 log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*" | tee -a "$LOG"; }
@@ -60,12 +64,42 @@ mkdir -p /opt/etc/vpn /opt/etc/sing-box /opt/etc/init.d /opt/etc/ndm/fs.d
 
 # ── 3. Download vpnd ──────────────────────────────────────────────────────────
 
-log "Downloading vpnd..."
-curl -sf -o /opt/usr/bin/vpnd.new "$CDN/$ARCH/vpnd" || {
-    log "ERROR: failed to download vpnd from $CDN/$ARCH/vpnd"
-    exit 1
+# hash_ok <binary> <sha256-file> — 0 if the sidecar exists and matches
+hash_ok() {
+    [ -f "$2" ] || return 1
+    _want=$(cut -d' ' -f1 "$2")
+    _got=$(sha256sum "$1" | cut -d' ' -f1)
+    [ -n "$_want" ] && [ "$_want" = "$_got" ]
 }
-chmod +x /opt/usr/bin/vpnd.new
+
+# try_vpnd <base> — download $ARCH/vpnd (+sha256 if present) and verify
+try_vpnd() {
+    _base="$1"
+    curl -sf -o /opt/usr/bin/vpnd.new "$_base/$ARCH/vpnd" || return 1
+    if curl -sf -o /tmp/vpnd.sha256 "$_base/$ARCH/vpnd.sha256"; then
+        if ! hash_ok /opt/usr/bin/vpnd.new /tmp/vpnd.sha256; then
+            log "HASH MISMATCH: $_base/$ARCH/vpnd"
+            rm -f /opt/usr/bin/vpnd.new
+            return 1
+        fi
+        log "vpnd hash OK"
+    fi
+    chmod +x /opt/usr/bin/vpnd.new
+    return 0
+}
+
+log "Downloading vpnd..."
+if try_vpnd "$CDN" || try_vpnd "$CDN_FB"; then
+    log "vpnd source: CDN"
+elif curl -sf -o /opt/usr/bin/vpnd.new "$VPND_GH/vpnd-$ARCH" \
+     && curl -sf -o /tmp/vpnd.sha256 "$VPND_GH/vpnd-$ARCH.sha256" \
+     && hash_ok /opt/usr/bin/vpnd.new /tmp/vpnd.sha256; then
+    log "vpnd source: GitHub Release"
+    chmod +x /opt/usr/bin/vpnd.new
+else
+    log "ERROR: failed to download vpnd (tried $CDN, $CDN_FB, GitHub)"
+    exit 1
+fi
 mv /opt/usr/bin/vpnd.new /opt/usr/bin/vpnd
 log "vpnd: $(ls -lh /opt/usr/bin/vpnd | awk '{print $5}')"
 
@@ -74,16 +108,21 @@ log "vpnd: $(ls -lh /opt/usr/bin/vpnd | awk '{print $5}')"
 log "Downloading sing-box..."
 SINGBOX_GZ=/opt/usr/share/sing-box.tar.gz
 
-# Prefer pre-compressed .tar.gz from CDN (much smaller download).
-# If not available, download full binary and compress locally (one-time).
-if curl -sf -o "$SINGBOX_GZ" "$CDN/$ARCH/sing-box.tar.gz" 2>/dev/null; then
+fetch_sg_gz() {
+    curl -sf -o "$SINGBOX_GZ.tmp" "$1/$ARCH/sing-box.tar.gz" && mv "$SINGBOX_GZ.tmp" "$SINGBOX_GZ"
+}
+
+# Prefer pre-compressed .tar.gz (much smaller download).
+# If unavailable on both CDNs, download the full binary and compress locally.
+if fetch_sg_gz "$CDN" || fetch_sg_gz "$CDN_FB"; then
     log "sing-box.tar.gz: $(ls -lh "$SINGBOX_GZ" | awk '{print $5}') (from CDN)"
 else
-    log "No .tar.gz on CDN — downloading full binary (~58 MB)..."
-    curl -sf -o /tmp/sing-box "$CDN/$ARCH/sing-box" || {
-        log "ERROR: failed to download sing-box"
-        exit 1
-    }
+    log "No .tar.gz on CDNs — downloading full binary (~58 MB)..."
+    _ok=0
+    for _b in "$CDN" "$CDN_FB"; do
+        if curl -sf -o /tmp/sing-box "$_b/$ARCH/sing-box"; then _ok=1; break; fi
+    done
+    [ "$_ok" = "1" ] || { log "ERROR: failed to download sing-box"; exit 1; }
     chmod +x /tmp/sing-box
     cd /tmp && tar czf "$SINGBOX_GZ" sing-box
     log "sing-box.tar.gz: $(ls -lh "$SINGBOX_GZ" | awk '{print $5}') (compressed locally)"
@@ -92,9 +131,16 @@ fi
 # ── 5. Install init scripts ───────────────────────────────────────────────────
 
 log "Installing init scripts..."
-curl -sf -o /opt/etc/init.d/S99vpnd  "$SCRIPTS/S99vpnd"  || { log "ERROR: S99vpnd download failed";     exit 1; }
-curl -sf -o /opt/etc/init.d/sing-box "$SCRIPTS/sing-box-init" || { log "ERROR: sing-box-init failed";   exit 1; }
-curl -sf -o /opt/etc/vpn-connect.sh  "$SCRIPTS/vpn-connect.sh" || { log "ERROR: vpn-connect.sh failed"; exit 1; }
+
+# get_script <name> <out> — try CDN scripts, fall back to Amsterdam
+get_script() {
+    curl -sf -o "$2" "$SCRIPTS/$1" && return 0
+    curl -sf -o "$2" "$SCRIPTS_FB/$1"
+}
+
+get_script S99vpnd        /opt/etc/init.d/S99vpnd  || { log "ERROR: S99vpnd download failed";  exit 1; }
+get_script sing-box-init  /opt/etc/init.d/sing-box || { log "ERROR: sing-box-init failed";     exit 1; }
+get_script vpn-connect.sh /opt/etc/vpn-connect.sh  || { log "ERROR: vpn-connect.sh failed";     exit 1; }
 chmod +x /opt/etc/init.d/S99vpnd /opt/etc/init.d/sing-box /opt/etc/vpn-connect.sh
 
 # ── 6. Autostart on boot ─────────────────────────────────────────────────────
