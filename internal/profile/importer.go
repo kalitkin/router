@@ -15,6 +15,8 @@ import (
 const (
 	ParserSingBoxJSON = "singbox-json/v1"
 	ParserURI         = "uri/v1"
+	ParserClashYAML   = "clash-yaml/v1"
+	ParserXrayJSON    = "xray-json/v1"
 )
 
 // Result is the outcome of parsing an imported source into a normalized
@@ -31,8 +33,9 @@ type Result struct {
 func marshalJSON(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
 
 // ParseBytes detects the source format and normalizes it into a sing-box
-// config. Supported: sing-box JSON, base64 subscription (JSON or URI list),
-// and plain URI lists (vless/vmess/trojan/ss/hysteria2).
+// config. Supported: sing-box JSON, Xray JSON (client subset), Clash YAML
+// (proxies: list), base64 subscription (JSON or URI list), and plain URI lists
+// (vless/vmess/trojan/ss/hysteria2).
 func ParseBytes(data []byte) (*Result, error) {
 	return ParseBytesWithBypass(data, DefaultBypassDomains, DefaultBypassIPs)
 }
@@ -42,17 +45,33 @@ func ParseBytes(data []byte) (*Result, error) {
 func ParseBytesWithBypass(data []byte, domains, ips []string) (*Result, error) {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		return nil, fmt.Errorf("unsupported config format: empty input (expected sing-box JSON, base64 subscription, or URI list)")
+		return nil, fmt.Errorf("unsupported config format: empty input (expected sing-box JSON, Xray JSON, Clash YAML, base64 subscription, or URI list)")
 	}
 
 	if trimmed[0] == '{' {
+		// Xray client configs use `protocol`+`streamSettings`; sing-box uses
+		// `type`. Detect first: a sing-box normalizer would otherwise accept
+		// an Xray doc and silently drop the credentials from `settings`.
+		if looksLikeXrayJSON(trimmed) {
+			return parseXrayJSON(trimmed)
+		}
 		return parseSingBoxBytes(trimmed, false)
+	}
+
+	if looksLikeClashYAML(trimmed) {
+		return parseClashYAML(trimmed)
 	}
 
 	if decoded, ok := decodeBase64Tolerant(string(trimmed)); ok {
 		d := bytes.TrimSpace(decoded)
 		if len(d) > 0 && d[0] == '{' {
+			if looksLikeXrayJSON(d) {
+				return parseXrayJSON(d)
+			}
 			return parseSingBoxBytes(d, true)
+		}
+		if looksLikeClashYAML(d) {
+			return parseClashYAML(d)
 		}
 		if looksLikeURILines(d) {
 			return parseLines(d, domains, ips, true)
@@ -60,6 +79,34 @@ func ParseBytesWithBypass(data []byte, domains, ips []string) (*Result, error) {
 	}
 
 	return parseLines(trimmed, domains, ips, false)
+}
+
+// looksLikeXrayJSON reports whether the document is an Xray client config:
+// an `outbounds` array whose entries use `protocol` rather than sing-box `type`.
+func looksLikeXrayJSON(data []byte) bool {
+	var probe struct {
+		Outbounds []map[string]json.RawMessage `json:"outbounds"`
+	}
+	if json.Unmarshal(data, &probe) != nil || len(probe.Outbounds) == 0 {
+		return false
+	}
+	first := probe.Outbounds[0]
+	_, hasType := first["type"]
+	_, hasProtocol := first["protocol"]
+	return hasProtocol && !hasType
+}
+
+// looksLikeClashYAML reports whether the document declares a top-level
+// `proxies:` key (optionally preceded by comments/other top-level keys).
+func looksLikeClashYAML(data []byte) bool {
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		return strings.HasPrefix(trimmed, "proxies:")
+	}
+	return false
 }
 
 func parseSingBoxBytes(data []byte, wasBase64 bool) (*Result, error) {

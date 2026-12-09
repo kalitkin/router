@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/kalitkin/router/internal/profile"
@@ -78,6 +81,15 @@ func runProfileCLI(args []string) int {
 		return 0
 	case "status":
 		return cliStatus(store, dir)
+	case "compat":
+		// Compatibility Lab: run a directory of sample configs through the
+		// importer and print a pass/fail table. Exit code is 0 when every
+		// sample parsed, 1 when any failed — so it can gate CI and release
+		// checks (`vpnd profile compat testdata/corpus`).
+		if len(rest) < 2 {
+			return cliErr("compat needs a directory of sample files")
+		}
+		return cliCompat(rest[1])
 	case "show":
 		if len(rest) < 2 {
 			return cliErr("show needs a profile id")
@@ -233,6 +245,88 @@ func cliErr(format string, args ...any) int {
 	return 1
 }
 
+// cliCompat implements `vpnd profile compat <dir>`: the Compatibility Lab
+// runner. Walks every file in dir, parses it with the importer and prints one
+// line per sample: parser, outbound count, and either the result or the error.
+// Exit code is 0 only when every sample parsed successfully, so it doubles as
+// a release gate for format regressions.
+func cliCompat(dir string) int {
+	if _, err := os.Stat(dir); err != nil {
+		return cliErr("read %s: %v", dir, err)
+	}
+	type row struct {
+		name      string
+		parser    string
+		outbounds int
+		warnings  int
+		err       string
+	}
+	rows := make([]row, 0, 16)
+	failed := 0
+	var files []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	sort.Strings(files)
+	for _, path := range files {
+		name := strings.TrimPrefix(path, dir)
+		name = strings.TrimPrefix(name, string(filepath.Separator))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			failed++
+			rows = append(rows, row{name: name, err: err.Error()})
+			continue
+		}
+		res, err := profile.ParseBytes(data)
+		r := row{name: name}
+		// Files named *.expect-fail are declared negative samples: an error
+		// there is the expected outcome, so the gate stays green when the
+		// importer rejects exactly what it should.
+		expectFail := strings.HasSuffix(name, ".expect-fail")
+		if err != nil {
+			if expectFail {
+				r.err = ""
+				r.parser = "expected rejection"
+				rows = append(rows, r)
+				continue
+			}
+			r.err = err.Error()
+			failed++
+			rows = append(rows, r)
+			continue
+		}
+		if expectFail {
+			failed++
+			rows = append(rows, row{name: name, err: "sample was expected to be rejected but parsed"})
+			continue
+		}
+		r.parser = res.Parser
+		r.outbounds = res.Outbounds
+		r.warnings = len(res.Warnings)
+		rows = append(rows, r)
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "SAMPLE	PARSER	OUTBOUNDS	WARN	RESULT")
+	for _, r := range rows {
+		if r.err != "" {
+			fmt.Fprintf(w, "%s	-	-	-	FAIL: %s\n", r.name, r.err)
+			continue
+		}
+		fmt.Fprintf(w, "%s	%s	%d	%d	OK\n", r.name, r.parser, r.outbounds, r.warnings)
+	}
+	w.Flush()
+	fmt.Fprintf(os.Stderr, "\n%d sample(s), %d failed\n", len(rows), failed)
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
 func profileUsage() {
 	fmt.Fprint(os.Stderr, strings.TrimSpace(`
 Usage: vpnd profile [-dir DIR] <command>
@@ -244,6 +338,7 @@ Commands:
   activate <id>
   delete <id>
   refresh <id>
+  compat <dir>          run the Compatibility Lab over a directory of samples
   status
 
 Without a token file in DIR, vpnd runs in Standalone mode and applies the

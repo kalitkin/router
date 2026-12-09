@@ -1,0 +1,25 @@
+# Edge case: two unsupported proxy types plus one broken entry. The lab
+# expects the sample to import with warnings (unsupported types skipped) —
+# a silent total failure would hide the supported endpoints.
+proxies:
+  - name: "ShadowTLS"
+    type: shadowtls
+    server: a.example.com
+    port: 443
+    password: "x"
+  - name: "TUIC"
+    type: tuic
+    server: b.example.com
+    port: 443
+    token: "x"
+  - name: "Broken Trojan"
+    type: trojan
+    server: c.example.com
+    port: 443
+  - name: "Working VLESS"
+    type: vless
+    server: d.example.com
+    port: 443
+    uuid: 33333333-4444-5555-6666-777777777777
+    tls: true
+    sni: d.example.com

@@ -1,0 +1,10 @@
+{
+  "outbounds": [
+    {
+      "tag": "Broken Protocol",
+      "protocol": "socks",
+      "settings": {},
+      "streamSettings": { "network": "tcp" }
+    }
+  ]
+}
