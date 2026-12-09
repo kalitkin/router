@@ -6,7 +6,7 @@
 set -e
 
 CODE="$1"
-API_BASE="https://self-music.online/vpnapi/v1/router"
+API_BASE="https://cdn.self-music.ru/api/v3/router"
 VPN_DIR="/opt/etc/vpn"
 SINGBOX_DIR="/opt/etc/sing-box"
 
