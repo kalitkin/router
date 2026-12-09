@@ -73,11 +73,13 @@ hash_ok() {
     [ -n "$_want" ] && [ "$_want" = "$_got" ]
 }
 
+CURL="curl -sf --connect-timeout 10 --max-time 180 --retry 2"
+
 # try_vpnd <base> — download $ARCH/vpnd (+sha256 if present) and verify
 try_vpnd() {
     _base="$1"
-    curl -sf -o /opt/usr/bin/vpnd.new "$_base/$ARCH/vpnd" || return 1
-    if curl -sf -o /tmp/vpnd.sha256 "$_base/$ARCH/vpnd.sha256"; then
+    $CURL -o /opt/usr/bin/vpnd.new "$_base/$ARCH/vpnd" || return 1
+    if $CURL -o /tmp/vpnd.sha256 "$_base/$ARCH/vpnd.sha256"; then
         if ! hash_ok /opt/usr/bin/vpnd.new /tmp/vpnd.sha256; then
             log "HASH MISMATCH: $_base/$ARCH/vpnd"
             rm -f /opt/usr/bin/vpnd.new
@@ -90,18 +92,19 @@ try_vpnd() {
 }
 
 log "Downloading vpnd..."
-# Prefer Amsterdam (new build), then CDN, then GitHub. The CDN may be stale.
-if try_vpnd "$CDN_FB"; then
-    log "vpnd source: main"
-elif try_vpnd "$CDN"; then
+# Prefer CDN (Moscow, reachable from RU), then Amsterdam main, then GitHub.
+# The Amsterdam main may be blocked from RU; CDN vpnd may be stale but works.
+if try_vpnd "$CDN"; then
     log "vpnd source: CDN"
-elif curl -sf -o /opt/usr/bin/vpnd.new "$VPND_GH/vpnd-$ARCH" \
-     && curl -sf -o /tmp/vpnd.sha256 "$VPND_GH/vpnd-$ARCH.sha256" \
+elif try_vpnd "$CDN_FB"; then
+    log "vpnd source: main"
+elif $CURL -o /opt/usr/bin/vpnd.new "$VPND_GH/vpnd-$ARCH" \
+     && $CURL -o /tmp/vpnd.sha256 "$VPND_GH/vpnd-$ARCH.sha256" \
      && hash_ok /opt/usr/bin/vpnd.new /tmp/vpnd.sha256; then
     log "vpnd source: GitHub Release"
     chmod +x /opt/usr/bin/vpnd.new
 else
-    log "ERROR: failed to download vpnd (tried main, CDN, GitHub)"
+    log "ERROR: failed to download vpnd (tried CDN, main, GitHub)"
     exit 1
 fi
 mv /opt/usr/bin/vpnd.new /opt/usr/bin/vpnd
@@ -113,7 +116,7 @@ log "Downloading sing-box..."
 SINGBOX_GZ=/opt/usr/share/sing-box.tar.gz
 
 fetch_sg_gz() {
-    curl -sf -o "$SINGBOX_GZ.tmp" "$1/$ARCH/sing-box.tar.gz" && mv "$SINGBOX_GZ.tmp" "$SINGBOX_GZ"
+    $CURL -o "$SINGBOX_GZ.tmp" "$1/$ARCH/sing-box.tar.gz" && mv "$SINGBOX_GZ.tmp" "$SINGBOX_GZ"
 }
 
 # Prefer pre-compressed .tar.gz (much smaller download).
@@ -124,7 +127,7 @@ else
     log "No .tar.gz on CDNs — downloading full binary (~58 MB)..."
     _ok=0
     for _b in "$CDN" "$CDN_FB"; do
-        if curl -sf -o /tmp/sing-box "$_b/$ARCH/sing-box"; then _ok=1; break; fi
+        if $CURL -o /tmp/sing-box "$_b/$ARCH/sing-box"; then _ok=1; break; fi
     done
     [ "$_ok" = "1" ] || { log "ERROR: failed to download sing-box"; exit 1; }
     chmod +x /tmp/sing-box
@@ -143,9 +146,9 @@ get_script() {
         vpn-connect.sh) _gh="$SCRIPTS_GH/vpn-connect-keenetic.sh" ;;
         *)              _gh="$SCRIPTS_GH/$1" ;;
     esac
-    curl -sf -o "$2" "$_gh" && return 0
-    curl -sf -o "$2" "$SCRIPTS_FB/$1" && return 0
-    curl -sf -o "$2" "$SCRIPTS/$1"
+    $CURL -o "$2" "$_gh" && return 0
+    $CURL -o "$2" "$SCRIPTS_FB/$1" && return 0
+    $CURL -o "$2" "$SCRIPTS/$1"
 }
 
 get_script S99vpnd        /opt/etc/init.d/S99vpnd  || { log "ERROR: S99vpnd download failed";  exit 1; }
